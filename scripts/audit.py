@@ -2,7 +2,7 @@
 """
 audit.py - turn the messages of a signal channel into backtest input and a list of what the channel CLAIMED.
 
-  python3 audit.py messages.jsonl --out audit_out [--bybit] [--since 2026-10-01]
+  python3 audit.py messages.jsonl --out audit_out [--prices bybit|binance | --prices-file prices.csv] [--last-days 30]
 
 Steps
   1. Signals: every message is parsed like the Cornix parser reads it (scripts/cornix_signal.py: Buy / Entry /
@@ -12,12 +12,16 @@ Steps
      Closed due to opposite direction signal, Profit / Loss %) and common hand-written reports
      ("TP1 hit", "Target 2 done", "SL hit", "stopped out") are bound to their signal: by the reply,
      else by the symbol (the latest open signal of that symbol within --bind-days).
-  3. With --bybit (public Bybit API, no key): the symbol is mapped to a Bybit USDT perpetual (PEPE -> 1000PEPEUSDT)
-     and prices written without decimals are fixed against the price at the signal time (4256 -> 0.4256).
+  3. Prices at the signal time (optional): --prices bybit | binance (public APIs, no key) or --prices-file
+     (filled by hand or by an AI agent through any exchange connector; price_requests.csv lists what is needed).
+     The symbol is mapped to a USDT perpetual (PEPE -> 1000PEPEUSDT) and prices written without decimals are
+     fixed against the price at the signal time (4256 -> 0.4256).
 
 Output (folder --out):
   signals.csv          input for dca-backtester (time, symbol, side, entries, stop, tps, e1_market, ...)
   claimed_results.csv  per signal: entries / take-profits / stop the channel reported, claimed profit %
+  price_requests.csv   symbol + time of every signal (and the price, when a source was used): fill `price`
+                       through any connector and run again with --prices-file
   unparsed.txt         messages that look like signals but could not be read: fix them by hand (or with an AI)
                        and add them to signals.csv
   audit_report.md      what was found, what the channel claims, what is missing (silent signals, gaps, edits)
@@ -95,7 +99,9 @@ def symbol_in(text):
 
 # ------------------------------------------------------------------ Bybit (optional)
 class Bybit:
+    """Public Bybit API (no key): USDT perpetual symbols and the 1m close at the signal time."""
     URL = "https://api.bybit.com/v5/market"
+    name = "Bybit"
 
     def __init__(self, cache):
         self.cache = Path(cache)
@@ -156,6 +162,72 @@ class Bybit:
         return px
 
 
+class Binance(Bybit):
+    """Public Binance USDT-M futures API (no key) - for agents that cannot reach Bybit."""
+    URL = "https://fapi.binance.com/fapi/v1"
+    name = "Binance"
+
+    def get(self, path, **q):
+        url = f"{self.URL}/{path}" + ("?" + "&".join(f"{k}={v}" for k, v in q.items()) if q else "")
+        req = urllib.request.Request(url, headers={"User-Agent": "telegram-signal-auditor"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            d = json.loads(r.read().decode())
+        if isinstance(d, dict) and d.get("code") not in (None, 200):
+            raise RuntimeError(d.get("msg"))
+        time.sleep(0.1)
+        return d
+
+    def instruments(self):
+        if self.symbols is None:
+            f = self.cache / "binance_usdm_symbols.json"
+            if f.exists() and time.time() - f.stat().st_mtime < 86400:
+                self.symbols = set(json.loads(f.read_text()))
+            else:
+                syms = [x["symbol"] for x in self.get("exchangeInfo")["symbols"]
+                        if x.get("contractType") == "PERPETUAL"]
+                f.write_text(json.dumps(syms))
+                self.symbols = set(syms)
+        return self.symbols
+
+    def price_at(self, sym, t):
+        f = self.cache / f"bn_px_{sym}_{t:%Y%m%d%H%M}.json"
+        if f.exists():
+            return json.loads(f.read_text())
+        ms = int(t.timestamp() // 60 * 60000)
+        try:
+            r = self.get("klines", symbol=sym, interval="1m", startTime=ms - 60000, limit=1)
+        except Exception:
+            return None
+        px = float(r[0][4]) if r else None
+        f.write_text(json.dumps(px))
+        return px
+
+
+class FilePrices:
+    """Prices supplied by hand or by an AI agent through any connector: a CSV with symbol, time_utc, price and
+    optionally exchange_symbol (e.g. price_requests.csv written by this script, with the price column filled)."""
+    name = "prices file"
+
+    def __init__(self, path):
+        self.px, self.sym = {}, {}
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                if not (r.get("price") or "").strip():
+                    continue
+                key = (r["symbol"].strip().upper(), r["time_utc"].strip()[:16])
+                self.px[key] = float(r["price"])
+                if (r.get("exchange_symbol") or "").strip():
+                    self.sym[r["symbol"].strip().upper()] = r["exchange_symbol"].strip().upper()
+        self._t = {}
+
+    def map_symbol(self, sym):
+        return self.sym.get(sym, sym) if any(k[0] == sym for k in self.px) else None
+
+    def price_at(self, sym, t):
+        rev = {v: k for k, v in self.sym.items()}
+        return self.px.get((rev.get(sym, sym), f"{t:%Y-%m-%d %H:%M}"))
+
+
 # ------------------------------------------------------------------ main logic
 def load(path, since=None, until=None):
     out = []
@@ -203,9 +275,9 @@ def audit(msgs, bybit=None, bind_days=14.0, market_tol=0.5):
                         s2, err2, warn2, notes2 = C.parse_signal(text, rec["ref"])
                         rec.update(s=s2, err=list(err2), warn=list(warn2), notes=list(notes2))
                 else:
-                    rec["excluded"] = "no Bybit USDT perpetual for this symbol"
+                    rec["excluded"] = f"no {bybit.name} USDT perpetual / price for this symbol"
             except Exception as e:
-                rec["notes"].append(f"Bybit lookup failed: {str(e)[:60]}")
+                rec["notes"].append(f"{bybit.name} lookup failed: {str(e)[:60]}")
         signals[m["id"]] = rec
     # bind events
     by_id = {m["id"]: m for m in msgs}
@@ -293,7 +365,7 @@ def backtest_row(rec, market_tol):
     if not entries and s["market_entry"] and rec["ref"]:
         entries = [rec["ref"]]
     if not entries:
-        return None, "market entry without a price (use --bybit for the price at the signal time)"
+        return None, "market entry without a price (use --prices or --prices-file for the price at the signal time)"
     if side not in ("long", "short"):
         return None, "direction unknown"
     if s["stop"] is None:
@@ -358,6 +430,13 @@ def write_outputs(out, msgs, signals, events, unbound, unparsed, source, market_
                         "" if c["profit_position"] is None else round(c["profit_position"], 3),
                         f"{c['last_report']:%Y-%m-%d %H:%M}" if c["last_report"] else "", c["source"],
                         rec["msg"].get("edited"), " | ".join(rec["err"]), " | ".join(rec["notes"])])
+    with (out / "price_requests.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["msg_id", "symbol", "time_utc", "price", "exchange_symbol"])
+        for sid, rec in signals.items():
+            if rec["msg"].get("t"):
+                w.writerow([sid, rec["s"]["symbol"], f"{rec['msg']['t']:%Y-%m-%d %H:%M}",
+                            "" if rec["ref"] is None else rec["ref"], rec["bybit_symbol"] or ""])
     with (out / "unparsed.txt").open("w", encoding="utf-8") as f:
         for m, why in unparsed:
             f.write(f"===== msg {m['id']} | {m.get('time')} | {why}\n{m.get('text')}\n\n")
@@ -464,7 +543,12 @@ def main():
     ap.add_argument("--since", help="UTC date, e.g. 2026-11-17 (the report shows the period)")
     ap.add_argument("--until", help="UTC date, exclusive")
     ap.add_argument("--last-days", type=float, help="only the last N days before --until (or now)")
-    ap.add_argument("--bybit", action="store_true", help="map symbols and fix price scale with the public Bybit API")
+    ap.add_argument("--prices", choices=("bybit", "binance", "none"), default="none",
+                    help="price at the signal time from a public API (no key): maps symbols to USDT perpetuals, fixes "
+                         "prices written without decimals, marks market entries. none: write price_requests.csv")
+    ap.add_argument("--bybit", action="store_true", help="same as --prices bybit")
+    ap.add_argument("--prices-file", help="prices from a CSV (symbol,time_utc,price[,exchange_symbol]) - e.g. "
+                                          "price_requests.csv filled by an AI agent through any exchange connector")
     ap.add_argument("--cache", default=str(Path.home() / ".cache" / "signal_auditor"))
     ap.add_argument("--bind-days", type=float, default=14.0,
                     help="a report that is not a reply binds to the latest open signal of its symbol this recent")
@@ -479,7 +563,10 @@ def main():
     msgs = load(a.messages, since, until)
     if not msgs:
         raise SystemExit("no messages")
-    signals, events, unbound, unparsed = audit(msgs, Bybit(a.cache) if a.bybit else None, a.bind_days,
+    src = a.prices if not a.bybit else "bybit"
+    pricer = FilePrices(a.prices_file) if a.prices_file else \
+        (Bybit(a.cache) if src == "bybit" else Binance(a.cache) if src == "binance" else None)
+    signals, events, unbound, unparsed = audit(msgs, pricer, a.bind_days,
                                                a.market_tol)
     L = write_outputs(a.out, msgs, signals, events, unbound, unparsed, a.source or Path(a.messages).stem,
                       a.market_tol)

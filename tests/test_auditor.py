@@ -125,6 +125,24 @@ def test_audit_end_to_end():
         assert "silent: backtest LOSS | 1" in cmp_ and "claim confirmed: stop | 1" in cmp_
 
 
+
+def test_prices_file():
+    with tempfile.TemporaryDirectory() as d:
+        sig, *_ = run_demo(d)
+        req = Path(d) / "out" / "price_requests.csv"
+        lines = req.read_text().splitlines()
+        assert lines[0] == "msg_id,symbol,time_utc,price,exchange_symbol" and len(lines) == 5
+        # an agent fills the price of the ADA signal (written without decimals elsewhere) through a connector
+        filled = [lines[0]] + [l.replace(",,", ",0.4258,", 1) if "ADAUSDT" in l else l for l in lines[1:]]
+        req.write_text("\n".join(filled))
+        msgs = A.load(Path(d) / "messages.jsonl")
+        s2, *_ = A.audit(msgs, A.FilePrices(req))
+        assert s2[1]["ref"] == 0.4258 and s2[1]["bybit_symbol"] == "ADAUSDT"
+        row, why = A.backtest_row(s2[1], 0.5)
+        assert row["e1_market"] == "true", row               # price at E1: market entry
+        assert s2[5]["excluded"]                               # no price for ETH in the file
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

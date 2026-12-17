@@ -8,8 +8,9 @@ does not show: silent signals, stops that were never reported, deleted messages.
   **Telegram Desktop export** (private channels)
 - Parses signals like the **Cornix** parser: `#BTC/USDT` / `BTCUSDT`, Buy / Entry / Entry zone, up to **10 entries**
   and **10 take-profits** (TP / Target / Take Profit / Sell), Stop / SL, Leverage / Lev / `Long Cross x20`, emoji
-- Fixes prices written **without decimals** (`4256` → `0.4256`, `30K` → `0.0003`) against the Bybit price at the
-  signal time; maps symbols to Bybit perpetuals (`PEPE` → `1000PEPEUSDT`)
+- Fixes prices written **without decimals** (`4256` → `0.4256`, `30K` → `0.0003`) against the price at the signal
+  time and maps symbols to perpetuals (`PEPE` → `1000PEPEUSDT`) — from the public **Bybit** or **Binance** API, or from
+  a prices file that an AI agent fills through **any exchange connector** (no network needed for the scripts)
 - Reads the **results** the channel posted: Cornix notifications (Entry N ✅, Take-Profit target N ✅, All targets
   achieved, Stop Target Hit, Closed at trailing stoploss, Cancelled, Profit / Loss %) and hand-written reports
   ("TP2 hit", "stopped out"), bound to their signal by the reply or by the symbol
@@ -27,7 +28,7 @@ that read `SKILL.md` (Codex, Gemini CLI, Copilot).
 
 ```bash
 python3 scripts/fetch_channel.py https://t.me/freesignalsch --since 2026-10-01 --out messages.jsonl
-python3 scripts/audit.py messages.jsonl --out audit_out --bybit --source freesignalsch
+python3 scripts/audit.py messages.jsonl --out audit_out --prices bybit --source freesignalsch   # or --prices binance
 # backtest ALL signals with dca-backtester, then compare with what the channel claimed
 python3 ../dca-backtester/scripts/dca_backtest.py audit_out/signals.csv --out bt --tp-ratios even \
     --stop-mode "none;breakeven:target:1;moving_target"

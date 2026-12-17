@@ -22,14 +22,21 @@ If the network blocks t.me, tell the user to run the scripts on their own comput
 ## 2. Audit
 
 ```bash
-python3 scripts/audit.py messages.jsonl --out audit_out --bybit --source <channel>
+python3 scripts/audit.py messages.jsonl --out audit_out --prices bybit --source <channel> [--last-days 30]
 ```
 
-`--bybit` (public API, no key) maps symbols to Bybit USDT perpetuals (PEPE -> 1000PEPEUSDT), fixes prices written
-without decimals against the price at the signal time (4256 -> 0.4256) and marks E1 as a market entry when the price
-was at E1. Without network leave it out: prices are then fixed only inside the signal (one price off by 10^n).
+Prices at the signal time map symbols to USDT perpetuals (PEPE -> 1000PEPEUSDT), fix prices written without decimals
+(4256 -> 0.4256) and mark E1 as a market entry when the price was at E1. Pick the source in this order:
+1. `--prices bybit` (public API, no key) - if your network reaches api.bybit.com;
+2. `--prices binance` (Binance USDT-M futures, no key) - if Bybit is blocked but Binance is reachable;
+3. no network for scripts, but you have an exchange connector / tool (Binance, Bybit, any market data): run without
+   `--prices`, fill the `price` column of `audit_out/price_requests.csv` (close of the 1m candle at `time_utc`; put the
+   exchange symbol in `exchange_symbol` if it differs, e.g. 1000PEPEUSDT), then run again with
+   `--prices-file audit_out/price_requests.csv`. One price per signal.
+4. nothing at all: run without prices - prices are then fixed only inside each signal. Say so in the answer.
 
-Outputs: `signals.csv` (dca-backtester input with `tps`), `claimed_results.csv`, `unparsed.txt`, `audit_report.md`.
+Outputs: `signals.csv` (dca-backtester input with `tps`), `claimed_results.csv`, `price_requests.csv`, `unparsed.txt`,
+`audit_report.md`.
 
 ## 3. Handle what the parser could not read
 
@@ -46,6 +53,12 @@ With the dca-backtester skill (github.com/HTFDCA/dca-backtester):
 python3 dca_backtest.py audit_out/signals.csv --out bt --tp-ratios "<channel TP ratios>" --stop-mode "<stop after TPs>"
 python3 scripts/compare_claims.py audit_out bt/trades.csv --out claims_vs_backtest.md
 ```
+
+Candles: Bybit by default; `--exchange binance` if only Binance is reachable (prices differ slightly - say which one
+you used). Without network: `--export-requests windows.csv` lists the 1m candle windows needed; fetch them through a
+connector into `candles/<SYMBOL>.csv` (ts,open,high,low,close) and run with `--candles-dir candles`. That is about
+three 1000-candle requests per signal: for hundreds of signals suggest running the scripts on the user's computer, or
+backtest a smaller period (`--last-days`).
 
 Ask the user for the Cornix settings they would follow with (TP ratios, entry ratios, stop after TPs, leverage); if
 unknown, run `--tp-ratios even` and compare `--stop-mode "none;breakeven:target:1;moving_target"`.
