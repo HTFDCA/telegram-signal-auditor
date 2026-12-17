@@ -28,7 +28,9 @@ python3 scripts/audit.py messages.jsonl --out audit_out --prices bybit --source 
 Prices at the signal time map symbols to USDT perpetuals (PEPE -> 1000PEPEUSDT), fix prices written without decimals
 (4256 -> 0.4256) and mark E1 as a market entry when the price was at E1. Pick the source in this order:
 1. `--prices bybit` (public API, no key) - if your network reaches api.bybit.com;
-2. `--prices binance` (Binance USDT-M futures, no key) - if Bybit is blocked but Binance is reachable;
+2. `--prices binance` (Binance USDT-M futures, no key) - if Bybit is blocked but Binance is reachable. New
+   listings often trade on one exchange only (our test: 99 of 115 Bybit signals exist on Binance): report how many
+   signals were dropped as "no Binance USDT perpetual";
 3. no network for scripts, but you have an exchange connector / tool (Binance, Bybit, any market data): run without
    `--prices`, fill the `price` column of `audit_out/price_requests.csv` (close of the 1m candle at `time_utc`; put the
    exchange symbol in `exchange_symbol` if it differs, e.g. 1000PEPEUSDT), then run again with
