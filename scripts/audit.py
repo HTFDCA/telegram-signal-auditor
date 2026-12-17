@@ -157,13 +157,13 @@ class Bybit:
 
 
 # ------------------------------------------------------------------ main logic
-def load(path, since=None):
+def load(path, since=None, until=None):
     out = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line.strip():
             m = json.loads(line)
             m["t"] = datetime.fromisoformat(m["time"]).astimezone(timezone.utc) if m.get("time") else None
-            if not since or (m["t"] and m["t"] >= since):
+            if (not since or (m["t"] and m["t"] >= since)) and (not until or (m["t"] and m["t"] < until)):
                 out.append(m)
     return sorted(out, key=lambda m: m["id"])
 
@@ -460,7 +460,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("messages", help="messages.jsonl from fetch_channel.py")
     ap.add_argument("--out", default="audit_out")
-    ap.add_argument("--since", help="UTC date")
+    ap.add_argument("--since", help="UTC date, e.g. 2026-11-17 (the report shows the period)")
+    ap.add_argument("--until", help="UTC date, exclusive")
+    ap.add_argument("--last-days", type=float, help="only the last N days before --until (or now)")
     ap.add_argument("--bybit", action="store_true", help="map symbols and fix price scale with the public Bybit API")
     ap.add_argument("--cache", default=str(Path.home() / ".cache" / "signal_auditor"))
     ap.add_argument("--bind-days", type=float, default=14.0,
@@ -469,8 +471,11 @@ def main():
                     help="E1 within this %% of the price at the signal time counts as a market entry")
     ap.add_argument("--source", default="", help="channel name for the report title")
     a = ap.parse_args()
+    until = datetime.fromisoformat(a.until).replace(tzinfo=timezone.utc) if a.until else None
     since = datetime.fromisoformat(a.since).replace(tzinfo=timezone.utc) if a.since else None
-    msgs = load(a.messages, since)
+    if a.last_days:
+        since = (until or datetime.now(timezone.utc)) - timedelta(days=a.last_days)
+    msgs = load(a.messages, since, until)
     if not msgs:
         raise SystemExit("no messages")
     signals, events, unbound, unparsed = audit(msgs, Bybit(a.cache) if a.bybit else None, a.bind_days,
