@@ -331,8 +331,8 @@ def to_num(t):
 
 
 QUOTES = ("USDT", "USDC", "BUSD", "USD", "BTC", "ETH")
-PAIR_SLASH_RE = re.compile(r"#?\$?\b([A-Z0-9]{2,20})\s*/\s*(USDT|USDC|BUSD|USD|BTC|ETH)\b")
-PAIR_RAW_RE = re.compile(r"#?\$?\b([A-Z0-9]{2,20}?)(USDT|USDC|BUSD)(?:\.P|PERP)?\b")
+PAIR_SLASH_RE = re.compile(r"#?\s?\$?\b([A-Z0-9]{1,20})\s*/\s*(USDT|USDC|BUSD|USD|BTC|ETH)\b")
+PAIR_RAW_RE = re.compile(r"#?\s?\$?\b([A-Z0-9]{1,20}?)(USDT|USDC|BUSD)(?:\.P|PERP)?\b")
 ENTRY_RE = re.compile(r"^(enter\s+above|enter\s+below|entry\s+zone|buy\s+zone|entry\s+targets?|entries|entry\s*price"
                       r"|entry|buy)\b\s*(.*)$")
 TP_RE = re.compile(r"^(take[-\s]?profit\s+targets?|take[-\s]?profits?|targets?|tp\s*\d*|sell)\b\s*(.*)$")

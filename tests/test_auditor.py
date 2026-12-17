@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def msg_html(mid, t, text, reply=None, edited=False, photo=False):
-    rep = (f'<a class="tgme_widget_message_reply" href="https://t.me/demo/{reply}"><div class="tgme_widget_message_'
+    rep = (f'<a class="tgme_widget_message_reply user-color-default" href="https://t.me/demo/{reply}"><div class="tgme_widget_message_'
            f'author accent_color"><span class="tgme_widget_message_author_name">Demo</span></div>'
            f'<div class="tgme_widget_message_text js-message_reply_text" dir="auto">quoted</div></a>') if reply else ""
     ph = '<a class="tgme_widget_message_photo_wrap" href="#"></a>' if photo else ""

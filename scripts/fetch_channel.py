@@ -61,7 +61,7 @@ def parse_page(page, channel):
             continue
         mid = int(m.group(2))
         reply = None
-        rm = re.search(r'<a class="tgme_widget_message_reply"[^>]*href="[^"]*?/(\d+)(?:\?[^"]*)?"', chunk)
+        rm = re.search(r'<a class="tgme_widget_message_reply[^"]*"[^>]*?href="[^"]*?/(\d+)(?:\?[^"]*)?"', chunk)
         if rm:
             reply = int(rm.group(1))
         text = ""

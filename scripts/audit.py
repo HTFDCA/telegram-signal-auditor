@@ -61,7 +61,7 @@ MANUAL = [
     ("entry", re.compile(r"\bEntry\s*#?(\d{1,2})\s*(?:hit|filled|done|reached)", re.I)),
 ]
 PROFIT_RE = re.compile(r"\b(Profit|Loss)\s*:?\s*([+-]?\d+(?:[.,]\d+)?)\s*%", re.I)
-SYMBOL_RE = re.compile(r"#?\$?\b([A-Z0-9]{2,20})\s*/?\s*(USDT|USDC|BUSD|USD)(?:\.P)?\b")
+SYMBOL_RE = re.compile(r"#?\$?\b([A-Z0-9]{1,20})\s*/?\s*(USDT|USDC|BUSD|USD)(?:\.P)?\b")
 LOOKS_LIKE_SIGNAL = re.compile(r"\b(entry|entries|buy|sell|tp\d*|target|take[- ]?profit|stop|sl|long|short)\b", re.I)
 
 
@@ -194,6 +194,8 @@ def audit(msgs, bybit=None, bind_days=14.0, market_tol=0.5):
         if bybit and m.get("t"):
             try:
                 bs = bybit.map_symbol(s["symbol"])
+                if not bs and bybit.price_at(s["symbol"], m["t"]):      # delisted since: candles still exist
+                    bs = s["symbol"]
                 rec["bybit_symbol"] = bs
                 if bs:
                     rec["ref"] = bybit.price_at(bs, m["t"])
@@ -303,8 +305,17 @@ def backtest_row(rec, market_tol):
     e1_market = ""
     if rec["ref"]:
         e1_market = "true" if sign * (rec["ref"] - entries[0]) <= entries[0] * market_tol / 100 else "false"
+    trig_pct = trail_pct = stop_mode = ""
+    st, tg = s.get("stop_trailing"), s.get("trigger")
+    if st and tg:
+        if not tps and st == "percent_below_highest" and tg[0] == "percent" and s.get("stop_trailing_pct"):
+            trig_pct, trail_pct = f"{tg[1]:g}", f"{float(s['stop_trailing_pct']):g}"   # = the trailing exit
+        elif tps:
+            stop_mode = st + (f":{float(s['stop_trailing_pct']):g}" if s.get("stop_trailing_pct") else "") + \
+                f":{tg[0]}:{tg[1]:g}"
     t = rec["msg"]["t"]
-    return {"time": f"{t:%Y-%m-%d %H:%M}", "symbol": rec["bybit_symbol"] or s["symbol"], "side": side,
+    return {"trigger_pct": trig_pct, "trail_pct": trail_pct, "stop_mode": stop_mode,
+            "time": f"{t:%Y-%m-%d %H:%M}", "symbol": rec["bybit_symbol"] or s["symbol"], "side": side,
             "entries": ";".join(f"{x:g}" for x in entries), "stop": f"{s['stop']:g}",
             "tps": ";".join(f"{x:g}" for x in tps), "e1_market": e1_market, "msg_id": rec["msg"]["id"],
             "leverage": s.get("leverage") or "", "channel_symbol": s["symbol"]}, None
@@ -322,7 +333,8 @@ def write_outputs(out, msgs, signals, events, unbound, unparsed, source, market_
             rows.append(row)
         else:
             skipped[why] += 1
-    cols = ["time", "symbol", "side", "entries", "stop", "tps", "e1_market", "msg_id", "leverage", "channel_symbol"]
+    cols = ["time", "symbol", "side", "entries", "stop", "tps", "e1_market", "trigger_pct", "trail_pct", "stop_mode",
+            "msg_id", "leverage", "channel_symbol"]
     with (out / "signals.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
@@ -355,7 +367,11 @@ def write_outputs(out, msgs, signals, events, unbound, unparsed, source, market_
     # report
     ids = [m["id"] for m in msgs]
     gaps = [(a + 1, b - 1) for a, b in zip(ids, ids[1:]) if b - a > 1]
-    missing = sum(b - a + 1 for a, b in gaps)
+    # Cornix deletes a posted signal and reposts it with its buttons: one missing id right before the signal
+    sig_ids = set(signals)
+    cornix_gaps = [g for g in gaps if g[0] == g[1] and g[1] + 1 in sig_ids]
+    other_gaps = [g for g in gaps if g not in cornix_gaps]
+    missing = sum(b - a + 1 for a, b in other_gaps)
     st = Counter(c["status"] for c in claims.values())
     closed_ = [c for c in claims.values() if c["status"] in ("tp_all", "stop", "stop_after_tp", "closed")]
     wins = [c for c in closed_ if c["status"] in ("tp_all", "stop_after_tp") or (c["profit"] or 0) > 0
@@ -389,7 +405,8 @@ def write_outputs(out, msgs, signals, events, unbound, unparsed, source, market_
          f"| signals edited after posting | {edited} |",
          f"| prices rescaled (written without decimals) | "
          f"{sum(any('read as' in n for n in r['notes']) for r in signals.values())} |",
-         f"| missing message ids (deleted / service / album parts) | {missing} in {len(gaps)} gaps |", "",
+         f"| one missing id right before a signal (Cornix reposts a signal with its buttons) | {len(cornix_gaps)} |",
+         f"| other missing message ids (deleted / service / album parts) | {missing} in {len(other_gaps)} gaps |", "",
          "## What the channel claims", "", "| status | signals |", "|---|---|"]
     names = {"tp_all": "all take-profits", "stop_after_tp": "take-profit(s), then stop / trailing stop",
              "stop": "stop-loss before any take-profit", "open_tp": "take-profit(s), no final report",
@@ -415,8 +432,8 @@ def write_outputs(out, msgs, signals, events, unbound, unparsed, source, market_
     if st["no_report"] > 0.2 * max(len(signals), 1):
         flags.append(f"{st['no_report']} of {len(signals)} signals have no result report at all: the claimed win "
                      f"rate counts only the reported ones. Backtest ALL signals to see what the silent ones did.")
-    if reported_tp and reported_stop < 0.05 * reported_tp:
-        flags.append(f"{reported_stop} stop-loss reports against {reported_tp} take-profit reports: losses may be "
+    if len(wins) >= 20 and reported_stop < 0.03 * len(wins):
+        flags.append(f"{reported_stop} stop-loss reports against {len(wins)} claimed wins: losses may be "
                      f"reported less often than wins (or deleted).")
     if missing > 0.1 * max(len(msgs), 1):
         flags.append(f"{missing} message ids are missing ({100 * missing / max(len(msgs) + missing, 1):.0f}% of the "
