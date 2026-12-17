@@ -121,7 +121,7 @@ def test_audit_end_to_end():
         sys.argv = ["x", str(out), str(trades), "--out", str(Path(d) / "cmp.md")]
         CC.main()
         cmp_ = (Path(d) / "cmp.md").read_text()
-        assert "CLAIMED TAKE-PROFIT, backtest: stop before any TP | 1" in cmp_, cmp_
+        assert "CLAIMED WIN, backtest: stop | 1" in cmp_, cmp_
         assert "silent: backtest LOSS | 1" in cmp_ and "claim confirmed: stop | 1" in cmp_
 
 

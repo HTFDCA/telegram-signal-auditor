@@ -39,8 +39,12 @@ def main():
         b = bt.get((s["time"], s["symbol"].upper(), s["side"]))
         st = c.get("claimed_status", "no_report")
         ctp = int(c.get("tps_hit") or 0)
-        claimed_win = st in ("tp_all", "stop_after_tp") or ctp > 0
-        claimed_loss = st == "stop"
+        cp = c.get("claimed_profit_pct")
+        if cp not in (None, ""):
+            claimed_win, claimed_loss = float(cp) > 0, float(cp) < 0
+        else:
+            claimed_win = st in ("tp_all", "stop_after_tp") or ctp > 0
+            claimed_loss = st == "stop"
         if b is None:
             k = "claimed a result, backtest: never filled / not replayed" if st != "no_report" else \
                 "silent, never filled in the backtest"
@@ -52,7 +56,7 @@ def main():
             if st == "no_report":
                 k = "silent: backtest LOSS" if bt_loss else ("silent: backtest win" if bt_win else "silent: other")
             elif claimed_win and bt_loss and not (btp or 0):
-                k = "CLAIMED TAKE-PROFIT, backtest: stop before any TP"
+                k = "CLAIMED WIN, backtest: stop"
             elif claimed_loss and bt_win:
                 k = "claimed stop, backtest: win"
             elif claimed_win and (bt_win or (btp or 0) > 0):
@@ -73,8 +77,12 @@ def main():
     w_all, n_all = wr(rows)
     w_rep, n_rep = wr(rep)
     cl_closed = [r for r in rep if r[1].get("claimed_status") in ("tp_all", "stop_after_tp", "stop", "closed")]
-    cl_win = sum(r[1].get("claimed_status") in ("tp_all", "stop_after_tp") or int(r[1].get("tps_hit") or 0) > 0
-                 for r in cl_closed)
+    def cwin(c):
+        cp = c.get("claimed_profit_pct")
+        if cp not in (None, ""):
+            return float(cp) > 0
+        return c.get("claimed_status") in ("tp_all", "stop_after_tp") or int(c.get("tps_hit") or 0) > 0
+    cl_win = sum(cwin(r[1]) for r in cl_closed)
     L = ["# Claimed results vs backtest", "",
          f"Signals {n} | with a claimed result {len(rep)} | backtested and closed {n_all}", "",
          "| | win rate |", "|---|---|",
@@ -85,7 +93,7 @@ def main():
          "## Signal by signal", "", "| category | signals |", "|---|---|"]
     for k, v in cat.most_common():
         L.append(f"| {k} | {v} |")
-    bad = [r for r in rows if r[3].startswith("CLAIMED TAKE-PROFIT") or r[3] == "silent: backtest LOSS"]
+    bad = [r for r in rows if r[3].startswith("CLAIMED WIN") or r[3] == "silent: backtest LOSS"]
     if bad:
         L += ["", "## To check by hand (first 60)", "",
               "| msg | time UTC | symbol | side | claimed | TPs claimed | backtest | backtest pnl |",

@@ -275,7 +275,8 @@ def claim(rec):
     if status is None:
         status = ("open_tp" if tp else "open_entry" if ent else "no_report") if rec["events"] else "no_report"
     lev = s.get("leverage")
-    return {"entries_hit": ent, "tps_hit": tp, "stop_hit": stop, "status": status, "profit": profit,
+    win = (profit > 0) if profit is not None else (status in ("tp_all", "stop_after_tp") or tp > 0)
+    return {"win": win, "entries_hit": ent, "tps_hit": tp, "stop_hit": stop, "status": status, "profit": profit,
             "profit_position": (profit / float(lev)) if profit is not None and lev else None,
             "last_report": t_end, "source": "+".join(sorted(src)) or "-"}
 
@@ -374,10 +375,10 @@ def write_outputs(out, msgs, signals, events, unbound, unparsed, source, market_
     missing = sum(b - a + 1 for a, b in other_gaps)
     st = Counter(c["status"] for c in claims.values())
     closed_ = [c for c in claims.values() if c["status"] in ("tp_all", "stop", "stop_after_tp", "closed")]
-    wins = [c for c in closed_ if c["status"] in ("tp_all", "stop_after_tp") or (c["profit"] or 0) > 0
-            and c["status"] == "closed"]
+    wins = [c for c in closed_ if c["win"]]
     reported_tp = sum(c["tps_hit"] > 0 for c in claims.values())
-    reported_stop = sum(c["status"] == "stop" for c in claims.values())
+    reported_stop = sum(c["status"] in ("stop", "stop_after_tp") and c["profit"] is not None and c["profit"] < 0
+                        or c["status"] == "stop" and c["profit"] is None for c in claims.values())
     prof = [c["profit"] for c in claims.values() if c["profit"] is not None]
     edited = sum(bool(r["msg"].get("edited")) for r in signals.values())
     first = next((m for m in msgs if m.get("t")), None)
