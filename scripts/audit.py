@@ -418,7 +418,7 @@ def write_outputs(out, msgs, signals, events, unbound, unparsed, source, market_
         L.append(f"| {names.get(k, k)} | {v} |")
     L += ["",
           f"Claimed win rate (closed signals): {100 * len(wins) / max(len(closed_), 1):.1f}% of {len(closed_)}"
-          f" | signals with a reported take-profit: {reported_tp} | reported stop-losses: {reported_stop}",
+          f" | signals with a reported take-profit: {reported_tp} | reported losses: {reported_stop}",
           (f"Claimed profit lines: {len(prof)}, mean {sum(prof) / len(prof):+.2f}% (Cornix profit is % of MARGIN, "
            f"with leverage)" if prof else "No profit / loss lines found."), ""]
     if by_month:

@@ -48,6 +48,24 @@ Red flags it looks for: many signals with **no result at all**, few reported sto
 take-profits, many **missing message ids**, signals **edited** after posting, take-profits claimed where the candles
 show the stop first.
 
+## Example: our own channel, last 30 days
+
+We ran it on our channel [@freesignalsch](https://t.me/freesignalsch) (`--last-days 30`, December 2026):
+
+| | |
+|---|---|
+| signals found / backtestable | 115 / 115 |
+| Cornix reports bound to their signal (by reply) | 477 / 477 |
+| claimed win rate (Cornix Profit / Loss, closed) | 92.9 % of 113 |
+| backtest win rate, the same signals / ALL signals | 93.6 % / 93.6 % of 110 |
+| claim confirmed by the candles: wins / stops | 102 / 6 |
+| to check by hand | 1 claimed win where the candles show the stop |
+| signals with no report | 1 |
+| missing ids: Cornix reposts / other | 112 / 11 |
+
+Over a longer period (October, before the current filters) the claimed win rate was 77.0 % and the backtest 73.3 %:
+the auditor shows that too. Run it yourself — on any channel, including ours.
+
 ## Honest limitations
 
 - Only what is still in the channel can be checked: deleted messages are invisible (missing ids are counted, but
